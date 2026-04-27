@@ -14,6 +14,9 @@ Generated data files:
 - `data/nyc_subway_od/smoke.csv` - one-hour sample for Monday, January 2026, hour 08.
 - `data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_mta_only.parquet` - full Monday January 2026 day, all 24 hourly buckets.
 - `data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_sample_300k_mta_only.parquet` - 300,000-row stratified sample from the full-day file.
+- `data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_sample_300k_with_tract_demographics.parquet` - 300,000-row stratified sample with origin and destination tract demographics.
+- `data/nyc_subway_od/station_borough_demographics_2024_acs5.csv` - unique station complexes with borough-level ACS demographics.
+- `data/nyc_subway_od/station_tract_demographics_2024_acs5.csv` - unique station complexes with Census tract-level ACS demographics.
 
 Generated maps:
 
@@ -43,6 +46,66 @@ The transformed output keeps MTA-provided fields and direct formatting columns:
 - `end_latitude`
 - `end_longitude`
 - `estimated_average_ridership`
+
+## Station Demographics
+
+NYC boroughs map to New York State county geographies:
+
+- Bronx: Bronx County, FIPS `36005`
+- Brooklyn: Kings County, FIPS `36047`
+- Manhattan: New York County, FIPS `36061`
+- Queens: Queens County, FIPS `36081`
+- Staten Island: Richmond County, FIPS `36085`
+
+`scripts/station_borough_demographics.py` extracts unique station complexes from
+an OD file, assigns each station to a borough using Census county boundary KML,
+pulls 2024 ACS 5-year Data Profile values for the five NYC counties, and writes
+a station-level table.
+
+Build the station demographics table:
+
+```bash
+uv run python scripts/station_borough_demographics.py \
+  --input data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_mta_only.parquet \
+  --output data/nyc_subway_od/station_borough_demographics_2024_acs5.csv \
+  --insecure-skip-tls-verify
+```
+
+The TLS flag is only needed if the local Python environment cannot validate the
+Census HTTPS certificate chain.
+
+The station table includes:
+
+- Station identity and coordinates: `station_complex_id`, `station`, `latitude`, `longitude`
+- Borough/county fields: `borough`, `county_geoid`, `county_name`, `state_fips`, `county_fips`
+- ACS metadata: `census_acs_year`, `census_dataset`
+- Borough-level demographics: `population_total`, `median_age`, `pct_hispanic_latino`,
+  `pct_non_hispanic_white`, `pct_non_hispanic_black`, `pct_non_hispanic_asian`,
+  `pct_non_hispanic_two_or_more`, `median_household_income`,
+  `pct_people_below_poverty`, `pct_bachelors_or_higher`
+
+These demographics are borough-level attributes copied onto each station in that
+borough. They are useful as broad context, but they are not local station-area
+demographics.
+
+For more local features, build the Census tract table:
+
+```bash
+uv run python scripts/station_tract_demographics.py \
+  --input data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_mta_only.parquet \
+  --output data/nyc_subway_od/station_tract_demographics_2024_acs5.csv \
+  --insecure-skip-tls-verify
+```
+
+The tract table attaches each station to the Census tract containing the station
+coordinate, then joins tract-level ACS values. The current output maps `424`
+station complexes to `376` distinct Census tracts with no missing tract matches.
+
+The tract file has the same demographic measures as the borough file, but uses
+tract fields such as `tract_geoid`, `tract_fips`, `tract_name`, and
+`tract_label`. Census tracts are still an approximation: a station may serve
+riders from adjacent tracts, so a buffer or walkshed-weighted tract join would be
+better for catchment-area modeling.
 
 Important limitations:
 
@@ -144,6 +207,23 @@ print(f"Wrote {len(sample):,} rows to {output}")
 PY
 ```
 
+Create the enriched 300k sample with tract demographics joined to both origin and
+destination stations:
+
+```bash
+uv run python scripts/create_sample_with_demographics.py \
+  --input data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_mta_only.parquet \
+  --demographics data/nyc_subway_od/station_tract_demographics_2024_acs5.csv \
+  --output data/nyc_subway_od/nyc_subway_od_2026_01_monday_full_day_sample_300k_with_tract_demographics.parquet \
+  --rows 300000 \
+  --seed 42
+```
+
+The enriched sample keeps the original OD columns and adds prefixed demographic
+features for each side of the trip, such as `start_borough`,
+`start_tract_geoid`, `start_median_household_income`, `end_borough`,
+`end_tract_geoid`, and `end_median_household_income`.
+
 ## Build Maps
 
 Build the full-day map:
@@ -172,5 +252,13 @@ bubbles are aggregated from all rows that remain after filtering.
 - `base_script.py` - CLI downloader and transformer.
 - `scripts/map_subway_od.py` - Folium map generator with station bubbles and a
   timestamped OD-flow layer.
+- `scripts/station_borough_demographics.py` - station table builder with borough-level ACS demographics.
+- `scripts/station_tract_demographics.py` - station table builder with tract-level ACS demographics.
+- `scripts/create_sample_with_demographics.py` - hour-stratified OD sampler that joins station demographics to origin and destination stations.
 - `scripts/plot_five_days.py` - hourly ridership plotting helper.
 
+## Sources
+
+- MTA Subway Origin-Destination Ridership Estimate datasets on data.ny.gov.
+- U.S. Census Bureau ACS 5-year Data Profiles API.
+- U.S. Census Bureau 2024 Cartographic Boundary Files, county KML.
