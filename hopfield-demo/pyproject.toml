@@ -1,0 +1,18 @@
+[project]
+name = "hopfield-demo"
+version = "0.1.0"
+description = "A tiny, readable Hopfield network with visualizations and an interactive demo"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.3",
+    "pillow>=12.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
